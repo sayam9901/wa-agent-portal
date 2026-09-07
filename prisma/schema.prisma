@@ -1,0 +1,145 @@
+// WhatsApp AI Agent Portal — data model
+//
+// One deployment serves many companies (tenants). Each company owns:
+//   - a knowledge base (anything they want the bot to know / show)
+//   - a WhatsApp channel (phone number id + token)
+//   - contacts (end-user WhatsApp numbers you feed in from the portal)
+//   - conversations + messages (the live transcript the bot drives)
+//
+// SQLite for local dev. To move to Postgres: change the provider below to
+// "postgresql", swap the adapter in src/lib/db.ts, and re-run migrate.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+model Company {
+  id           String  @id @default(cuid())
+  name         String
+  slug         String  @unique
+  description  String?
+  // Public-facing details the agent may quote verbatim.
+  website      String?
+  supportEmail String?
+  supportPhone String?
+  timezone     String  @default("UTC")
+
+  // Agent persona + guardrails
+  agentName    String  @default("Assistant")
+  tone         String  @default("friendly, concise, professional")
+  languages    String  @default("English")
+  systemPrompt String? // extra instructions appended to the base prompt
+  greeting     String? // first outbound message when you add a contact
+  handoffNote  String? // shown to the user when the bot escalates to a human
+  isActive     Boolean @default(true)
+
+  // WhatsApp Cloud API channel (per-company number)
+  waPhoneNumberId String? @unique // Meta "Phone number ID"
+  waDisplayNumber String? // pretty number, display only
+  waAccessToken   String? // access token for this number's WABA
+
+  knowledge     KnowledgeItem[]
+  contacts      Contact[]
+  conversations Conversation[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+// A single unit of company context. Free-form text so the portal can hold
+// literally "anything they want to show": FAQs, pricing, policies, hours,
+// product specs, escalation rules.
+model KnowledgeItem {
+  id        String  @id @default(cuid())
+  companyId String
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  title    String
+  body     String
+  // faq | product | policy | pricing | hours | contact | other
+  category String  @default("other")
+  tags     String  @default("") // comma-separated, boosts retrieval
+  priority Int     @default(0) // higher = always included in context
+  isActive Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([companyId, isActive])
+}
+
+model Contact {
+  id        String  @id @default(cuid())
+  companyId String
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  // E.164 without '+', as WhatsApp reports it (e.g. 919876543210)
+  waId  String
+  name  String?
+  email String?
+  notes String?
+  // Arbitrary per-user facts the agent can use (JSON string)
+  attributes String @default("{}")
+
+  conversations Conversation[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([companyId, waId])
+  @@index([companyId])
+}
+
+model Conversation {
+  id        String  @id @default(cuid())
+  companyId String
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  contactId String
+  contact   Contact @relation(fields: [contactId], references: [id], onDelete: Cascade)
+
+  // open | needs_human | closed
+  status String @default("open")
+  // Set when the agent decides it cannot help — the portal surfaces these first.
+  handoffReason String?
+  lastMessageAt DateTime @default(now())
+  // Bot pauses itself while a human replies from the portal.
+  botPaused     Boolean  @default(false)
+
+  messages Message[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([companyId, contactId])
+  @@index([companyId, lastMessageAt])
+}
+
+model Message {
+  id             String       @id @default(cuid())
+  conversationId String
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  // user | assistant | human_agent | system
+  role String
+  body String
+
+  // WhatsApp message id, for dedupe of webhook retries
+  waMessageId String? @unique
+  // queued | sent | delivered | read | failed
+  status String  @default("sent")
+  error  String?
+
+  // Debug/telemetry from the model turn
+  latencyMs    Int?
+  inputTokens  Int?
+  outputTokens Int?
+
+  createdAt DateTime @default(now())
+
+  @@index([conversationId, createdAt])
+}
