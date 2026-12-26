@@ -46,3 +46,6 @@ next-env.d.ts
 # local database
 *.db
 *.db-journal
+
+# test passwords written by `npm run seed`
+CREDENTIALS.md

@@ -41,8 +41,6 @@ export const companyCreateSchema = z.object({
     .transform((v) => (v ? v : null)),
 })
 
-export const companyUpdateSchema = companyCreateSchema.partial()
-
 export const knowledgeCreateSchema = z.object({
   title: z.string().trim().min(1, 'Title is required').max(200),
   body: z.string().trim().min(1, 'Content is required').max(20_000),
@@ -51,8 +49,6 @@ export const knowledgeCreateSchema = z.object({
   priority: z.coerce.number().int().min(0).max(10).default(0),
   isActive: z.boolean().default(true),
 })
-
-export const knowledgeUpdateSchema = knowledgeCreateSchema.partial()
 
 export const contactCreateSchema = z.object({
   waId: z
@@ -89,6 +85,32 @@ export const conversationUpdateSchema = z.object({
   status: z.enum(['open', 'needs_human', 'closed']).optional(),
   botPaused: z.boolean().optional(),
 })
+
+export const loginSchema = z.object({
+  email: z.string().trim().toLowerCase().min(1, 'Email is required').max(200),
+  password: z.string().min(1, 'Password is required').max(200),
+})
+
+export const clientLoginSchema = z.object({
+  email: z.string().trim().toLowerCase().pipe(z.email('Enter a valid email')),
+  password: z.string().min(10, 'Use at least 10 characters').max(200),
+})
+
+/**
+ * Parse a partial update, keeping only the fields the caller actually sent.
+ * The create schemas have defaults, which would otherwise overwrite stored
+ * values whenever a field is left out.
+ */
+export function parseUpdate<S extends z.ZodType<object>>(
+  schema: S,
+  raw: unknown,
+): Partial<z.output<S>> {
+  const parsed = schema.parse(raw)
+  const sent = new Set(Object.keys(raw as object))
+  return Object.fromEntries(
+    Object.entries(parsed).filter(([key]) => sent.has(key)),
+  ) as Partial<z.output<S>>
+}
 
 /** URL-safe unique-ish slug from a display name. */
 export function slugify(name: string): string {

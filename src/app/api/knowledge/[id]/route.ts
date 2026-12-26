@@ -1,6 +1,7 @@
 import type { NextRequest } from 'next/server'
+import { denyUnlessCompany } from '@/lib/auth'
 import { prisma } from '@/lib/db'
-import { jsonError, knowledgeUpdateSchema } from '@/lib/validation'
+import { jsonError, knowledgeCreateSchema, parseUpdate } from '@/lib/validation'
 
 export async function PATCH(
   request: NextRequest,
@@ -8,7 +9,10 @@ export async function PATCH(
 ) {
   try {
     const { id } = await ctx.params
-    const input = knowledgeUpdateSchema.parse(await request.json())
+    const existing = await prisma.knowledgeItem.findUnique({ where: { id } })
+    const denied = await denyUnlessCompany(existing?.companyId)
+    if (denied) return denied
+    const input = parseUpdate(knowledgeCreateSchema.partial(), await request.json())
     const item = await prisma.knowledgeItem.update({ where: { id }, data: input })
     return Response.json({ item })
   } catch (error) {
@@ -22,6 +26,9 @@ export async function DELETE(
 ) {
   try {
     const { id } = await ctx.params
+    const existing = await prisma.knowledgeItem.findUnique({ where: { id } })
+    const denied = await denyUnlessCompany(existing?.companyId)
+    if (denied) return denied
     await prisma.knowledgeItem.delete({ where: { id } })
     return new Response(null, { status: 204 })
   } catch (error) {

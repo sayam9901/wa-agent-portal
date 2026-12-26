@@ -3,7 +3,7 @@
 import { useRouter } from 'next/navigation'
 import { useState } from 'react'
 import { api } from '@/lib/client-api'
-import { FormError, SectionHeading } from '@/components/ui'
+import { FormError, FormSection } from '@/components/ui'
 
 export type CompanyFormValues = {
   name: string
@@ -46,8 +46,13 @@ const BLANK: CompanyFormValues = {
 export function CompanyForm({
   companyId,
   initial,
+  showChannel = false,
+  tokenSaved = false,
 }: {
   companyId?: string
+  /** Admins only: the WhatsApp number and token. */
+  showChannel?: boolean
+  tokenSaved?: boolean
   initial?: Partial<CompanyFormValues>
 }) {
   const router = useRouter()
@@ -85,12 +90,11 @@ export function CompanyForm({
   }
 
   return (
-    <form onSubmit={submit} className="space-y-6 max-w-3xl">
-      <section className="card p-5">
-        <SectionHeading
-          title="Company profile"
-          hint="The basics. Anything you put here is fair game for the agent to quote to a customer."
-        />
+    <form onSubmit={submit}>
+      <FormSection
+        title="Company"
+        hint="Your agent may share anything here with a customer."
+      >
         <div className="grid sm:grid-cols-2 gap-4">
           <div className="sm:col-span-2">
             <label className="label" htmlFor="name">
@@ -166,13 +170,9 @@ export function CompanyForm({
             />
           </div>
         </div>
-      </section>
+      </FormSection>
 
-      <section className="card p-5">
-        <SectionHeading
-          title="Agent persona"
-          hint="How the bot introduces itself and sounds when it replies on this company's behalf."
-        />
+      <FormSection title="Agent" hint="Its name, and how it sounds in a chat.">
         <div className="grid sm:grid-cols-2 gap-4">
           <div>
             <label className="label" htmlFor="agentName">
@@ -221,14 +221,13 @@ export function CompanyForm({
               onChange={(e) => set('greeting', e.target.value)}
               placeholder="Hi! This is Riya from Acme Logistics. How can I help you today?"
             />
-            <p className="text-xs text-muted mt-1.5">
-              Sent when you add a contact with &ldquo;send opening message&rdquo;
-              ticked.
+            <p className="hint">
+              Sent when you add a customer and choose to message them.
             </p>
           </div>
           <div className="sm:col-span-2">
             <label className="label" htmlFor="handoffNote">
-              Message when escalating to a human
+              Message when passing to your team
             </label>
             <textarea
               id="handoffNote"
@@ -240,7 +239,7 @@ export function CompanyForm({
           </div>
           <div className="sm:col-span-2">
             <label className="label" htmlFor="systemPrompt">
-              Extra instructions (optional)
+              Rules to follow (optional)
             </label>
             <textarea
               id="systemPrompt"
@@ -249,84 +248,86 @@ export function CompanyForm({
               onChange={(e) => set('systemPrompt', e.target.value)}
               placeholder="Never quote delivery times for international shipments. Always ask for an order ID before checking status."
             />
-            <p className="text-xs text-muted mt-1.5">
-              Appended to the agent&apos;s system prompt. Good for hard rules the
-              knowledge base can&apos;t express.
+            <p className="hint">
+              Things your agent must always or never do.
             </p>
           </div>
         </div>
-      </section>
+      </FormSection>
 
-      <section className="card p-5">
-        <SectionHeading
-          title="WhatsApp channel"
-          hint="From Meta → WhatsApp → API Setup. Leave blank to fall back to the shared credentials in your .env while testing."
-        />
-        <div className="grid sm:grid-cols-2 gap-4">
-          <div>
-            <label className="label" htmlFor="waPhoneNumberId">
-              Phone number ID
-            </label>
-            <input
-              id="waPhoneNumberId"
-              className="field font-mono"
-              value={values.waPhoneNumberId}
-              onChange={(e) => set('waPhoneNumberId', e.target.value)}
-              placeholder="123456789012345"
-            />
+      {showChannel ? (
+        <FormSection
+          title="WhatsApp number"
+          hint="From Meta, under WhatsApp, API Setup."
+        >
+          <div className="grid sm:grid-cols-2 gap-4">
+            <div>
+              <label className="label" htmlFor="waPhoneNumberId">
+                Phone number ID
+              </label>
+              <input
+                id="waPhoneNumberId"
+                className="field"
+                value={values.waPhoneNumberId}
+                onChange={(e) => set('waPhoneNumberId', e.target.value)}
+                placeholder="123456789012345"
+              />
+            </div>
+            <div>
+              <label className="label" htmlFor="waDisplayNumber">
+                Display number
+              </label>
+              <input
+                id="waDisplayNumber"
+                className="field"
+                value={values.waDisplayNumber}
+                onChange={(e) => set('waDisplayNumber', e.target.value)}
+                placeholder="+91 90000 00000"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="label" htmlFor="waAccessToken">
+                Access token
+              </label>
+              <input
+                id="waAccessToken"
+                type="password"
+                className="field"
+                value={values.waAccessToken}
+                onChange={(e) => set('waAccessToken', e.target.value)}
+                placeholder={tokenSaved ? 'Saved. Leave blank to keep it' : 'EAAG...'}
+                autoComplete="new-password"
+              />
+            </div>
           </div>
-          <div>
-            <label className="label" htmlFor="waDisplayNumber">
-              Display number
-            </label>
-            <input
-              id="waDisplayNumber"
-              className="field"
-              value={values.waDisplayNumber}
-              onChange={(e) => set('waDisplayNumber', e.target.value)}
-              placeholder="+91 90000 00000"
-            />
-          </div>
-          <div className="sm:col-span-2">
-            <label className="label" htmlFor="waAccessToken">
-              Access token
-            </label>
-            <input
-              id="waAccessToken"
-              type="password"
-              className="field font-mono"
-              value={values.waAccessToken}
-              onChange={(e) => set('waAccessToken', e.target.value)}
-              placeholder="EAAG..."
-              autoComplete="off"
-            />
-          </div>
-        </div>
+        </FormSection>
+      ) : null}
 
-        <label className="flex items-start gap-3 mt-5 pt-5 border-t border-line cursor-pointer">
+      <FormSection title="Agent on or off">
+        <label className="flex items-start gap-3 cursor-pointer">
           <input
             type="checkbox"
             className="mt-0.5 size-4 accent-[var(--accent)]"
             checked={values.isActive}
             onChange={(e) => set('isActive', e.target.checked)}
           />
-          <span className="text-sm">
-            Agent is live
-            <span className="block text-xs text-muted mt-0.5">
-              Untick to stop the bot replying for this company. Inbound messages
-              are still recorded.
+          <span>
+            Answer customers automatically
+            <span className="hint block">
+              When off, messages still arrive in the inbox but nobody is answered
+              until your team replies.
             </span>
           </span>
         </label>
-      </section>
+      </FormSection>
 
       <FormError message={error} />
 
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-3 md:pl-[18.5rem] pb-8">
         <button type="submit" className="btn btn-primary" disabled={saving}>
-          {saving ? 'Saving…' : companyId ? 'Save changes' : 'Create company'}
+          {saving ? 'Saving…' : companyId ? 'Save changes' : 'Add company'}
         </button>
-        {saved ? <span className="text-sm text-accent-text">Saved</span> : null}
+        {saved ? <span className="text-accent-text">Saved</span> : null}
       </div>
     </form>
   )

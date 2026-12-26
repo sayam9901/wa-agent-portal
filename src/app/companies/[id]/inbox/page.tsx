@@ -1,3 +1,4 @@
+import { requireCompanyPage } from '@/lib/auth'
 import { prisma } from '@/lib/db'
 import { Inbox } from '@/components/Inbox'
 
@@ -5,6 +6,7 @@ export const dynamic = 'force-dynamic'
 
 export default async function InboxPage(props: PageProps<'/companies/[id]/inbox'>) {
   const { id } = await props.params
+  await requireCompanyPage(id)
   const { c } = await props.searchParams
   const requested = Array.isArray(c) ? c[0] : c
 
@@ -41,19 +43,11 @@ export default async function InboxPage(props: PageProps<'/companies/[id]/inbox'
     : null
 
   return (
-    <div>
-      <div className="mb-6">
-        <h1 className="text-2xl font-semibold tracking-tight">Inbox</h1>
-        <p className="text-sm text-muted mt-1 max-w-2xl">
-          Live transcripts. The bot answers on its own; step in any time and it
-          pauses for that thread until you hand it back.
-        </p>
-      </div>
-      <Inbox
-        companyId={id}
-        initialConversations={conversations}
-        initialDetail={detail}
-      />
-    </div>
+    <Inbox
+      companyId={id}
+      initialConversations={conversations}
+      initialDetail={detail}
+      openChat={Boolean(requested)}
+    />
   )
 }

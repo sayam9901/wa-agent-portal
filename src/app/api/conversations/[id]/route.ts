@@ -1,4 +1,5 @@
 import type { NextRequest } from 'next/server'
+import { denyUnlessConversation } from '@/lib/auth'
 import { prisma } from '@/lib/db'
 import { emit } from '@/lib/events'
 import { conversationUpdateSchema, jsonError } from '@/lib/validation'
@@ -8,6 +9,8 @@ export async function GET(
   ctx: RouteContext<'/api/conversations/[id]'>,
 ) {
   const { id } = await ctx.params
+  const denied = await denyUnlessConversation(id)
+  if (denied) return denied
   const conversation = await prisma.conversation.findUnique({
     where: { id },
     include: {
@@ -29,6 +32,8 @@ export async function PATCH(
 ) {
   try {
     const { id } = await ctx.params
+    const denied = await denyUnlessConversation(id)
+    if (denied) return denied
     const input = conversationUpdateSchema.parse(await request.json())
 
     const conversation = await prisma.conversation.update({

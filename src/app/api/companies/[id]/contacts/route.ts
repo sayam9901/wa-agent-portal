@@ -1,4 +1,5 @@
 import type { NextRequest } from 'next/server'
+import { denyUnlessCompany } from '@/lib/auth'
 import { prisma } from '@/lib/db'
 import { deliverMessage, ensureConversation } from '@/lib/conversation'
 import { contactCreateSchema, jsonError } from '@/lib/validation'
@@ -8,6 +9,8 @@ export async function GET(
   ctx: RouteContext<'/api/companies/[id]/contacts'>,
 ) {
   const { id } = await ctx.params
+  const denied = await denyUnlessCompany(id)
+  if (denied) return denied
   const contacts = await prisma.contact.findMany({
     where: { companyId: id },
     orderBy: { createdAt: 'desc' },
@@ -32,6 +35,8 @@ export async function POST(
 ) {
   try {
     const { id } = await ctx.params
+    const denied = await denyUnlessCompany(id)
+    if (denied) return denied
     const input = contactCreateSchema.parse(await request.json())
 
     const company = await prisma.company.findUnique({ where: { id } })

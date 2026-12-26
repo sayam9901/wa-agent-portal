@@ -1,8 +1,10 @@
 import { notFound } from 'next/navigation'
+import { isAdmin, requireCompanyPage } from '@/lib/auth'
 import { prisma } from '@/lib/db'
+import { ClientLogins } from '@/components/ClientLogins'
 import { CompanyForm } from '@/components/CompanyForm'
 import { DeleteCompanyButton } from '@/components/DeleteCompanyButton'
-import { SectionHeading } from '@/components/ui'
+import { FormSection, PageHeader } from '@/components/ui'
 
 export const dynamic = 'force-dynamic'
 
@@ -10,23 +12,32 @@ export default async function SettingsPage(
   props: PageProps<'/companies/[id]/settings'>,
 ) {
   const { id } = await props.params
-  const company = await prisma.company.findUnique({ where: { id } })
+  const user = await requireCompanyPage(id)
+  const company = await prisma.company.findUnique({
+    where: { id },
+    include: { users: { select: { email: true }, orderBy: { createdAt: 'asc' } } },
+  })
   if (!company) notFound()
 
+  const admin = isAdmin(user)
   const webhookBase =
     process.env.APP_URL?.replace(/\/$/, '') || 'https://your-tunnel.example'
 
   return (
-    <div>
-      <div className="mb-6">
-        <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
-        <p className="text-sm text-muted mt-1 max-w-2xl">
-          Profile, agent persona and the WhatsApp number this company replies from.
-        </p>
-      </div>
+    <div className="page">
+      <PageHeader
+        title="Settings"
+        hint={
+          admin
+            ? 'Company details, agent, WhatsApp number and logins.'
+            : 'Your company details and how your agent sounds.'
+        }
+      />
 
       <CompanyForm
         companyId={company.id}
+        showChannel={admin}
+        tokenSaved={Boolean(admin && company.waAccessToken)}
         initial={{
           name: company.name,
           description: company.description ?? '',
@@ -41,34 +52,39 @@ export default async function SettingsPage(
           greeting: company.greeting ?? '',
           handoffNote: company.handoffNote ?? '',
           isActive: company.isActive,
-          waPhoneNumberId: company.waPhoneNumberId ?? '',
+          waPhoneNumberId: (admin && company.waPhoneNumberId) || '',
           waDisplayNumber: company.waDisplayNumber ?? '',
-          waAccessToken: company.waAccessToken ?? '',
         }}
       />
 
-      <section className="card p-5 mt-6 max-w-3xl">
-        <SectionHeading
-          title="Webhook"
-          hint="Paste this into Meta → WhatsApp → Configuration → Webhook, and subscribe to the “messages” field."
-        />
-        <code className="block text-xs font-mono bg-bg border border-line rounded-lg px-3 py-2.5 break-all">
-          {webhookBase}/api/whatsapp/webhook
-        </code>
-        <p className="text-xs text-muted mt-2">
-          Use the verify token from <span className="font-mono">WHATSAPP_VERIFY_TOKEN</span>{' '}
-          in your environment. One webhook URL serves every company — messages are
-          routed by Phone number ID.
-        </p>
-      </section>
+      {admin ? (
+        <>
+          <ClientLogins
+            companyId={company.id}
+            emails={company.users.map((u) => u.email)}
+          />
 
-      <section className="card p-5 mt-6 max-w-3xl border-danger/40">
-        <SectionHeading
-          title="Danger zone"
-          hint="Deleting a company removes its knowledge base, contacts and every conversation."
-        />
-        <DeleteCompanyButton companyId={company.id} companyName={company.name} />
-      </section>
+          <FormSection
+            title="Webhook"
+            hint="Paste into Meta under WhatsApp, Configuration. Then subscribe to the messages field."
+          >
+            <code className="block card px-3 py-2.5 text-sm break-all">
+              {webhookBase}/api/whatsapp/webhook
+            </code>
+            <p className="hint">
+              The verify token is WHATSAPP_VERIFY_TOKEN in your .env file. Every company
+              shares this one address.
+            </p>
+          </FormSection>
+
+          <FormSection
+            title="Delete company"
+            hint="Removes its answers, customers, chats and logins for good."
+          >
+            <DeleteCompanyButton companyId={company.id} companyName={company.name} />
+          </FormSection>
+        </>
+      ) : null}
     </div>
   )
 }

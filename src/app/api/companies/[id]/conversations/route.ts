@@ -1,4 +1,5 @@
 import type { NextRequest } from 'next/server'
+import { denyUnlessCompany } from '@/lib/auth'
 import { prisma } from '@/lib/db'
 
 export async function GET(
@@ -6,6 +7,8 @@ export async function GET(
   ctx: RouteContext<'/api/companies/[id]/conversations'>,
 ) {
   const { id } = await ctx.params
+  const denied = await denyUnlessCompany(id)
+  if (denied) return denied
   const conversations = await prisma.conversation.findMany({
     where: { companyId: id },
     orderBy: { lastMessageAt: 'desc' },

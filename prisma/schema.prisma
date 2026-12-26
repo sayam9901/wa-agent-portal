@@ -46,9 +46,40 @@ model Company {
   knowledge     KnowledgeItem[]
   contacts      Contact[]
   conversations Conversation[]
+  users         User[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+}
+
+// Someone who can log in to the portal.
+model User {
+  id           String @id @default(cuid())
+  email        String @unique // stored lowercase
+  passwordHash String
+  // admin (sees every company) | client (sees only their own)
+  role         String @default("client")
+
+  // Always set for clients, null for admins.
+  companyId String?
+  company   Company? @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  sessions Session[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([companyId])
+}
+
+model Session {
+  // SHA-256 of the cookie value, so a leaked database can't be used to log in.
+  id        String   @id
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+
+  @@index([userId])
 }
 
 // A single unit of company context. Free-form text so the portal can hold

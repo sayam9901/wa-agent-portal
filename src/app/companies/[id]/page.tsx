@@ -1,200 +1,236 @@
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
+import { Avatar, ChatStatus, PageHeader } from '@/components/ui'
+import { isAdmin, requireCompanyPage } from '@/lib/auth'
 import { prisma } from '@/lib/db'
-import { Badge, SectionHeading, Stat, StatusBadge } from '@/components/ui'
-import { prettyNumber, relativeTime } from '@/lib/format'
+import { daysAgo, prettyNumber, relativeTime } from '@/lib/format'
 
 export const dynamic = 'force-dynamic'
+
+const CHAT_INCLUDE = {
+  contact: { select: { name: true, waId: true } },
+  messages: {
+    orderBy: { createdAt: 'desc' as const },
+    take: 1,
+    select: { body: true },
+  },
+}
 
 export default async function CompanyOverviewPage(
   props: PageProps<'/companies/[id]'>,
 ) {
   const { id } = await props.params
+  const user = await requireCompanyPage(id)
+  const base = `/companies/${id}`
 
-  const company = await prisma.company.findUnique({
-    where: { id },
-    include: {
-      _count: { select: { knowledge: true, contacts: true, conversations: true } },
-      conversations: {
-        orderBy: { lastMessageAt: 'desc' },
-        take: 6,
-        include: {
-          contact: { select: { name: true, waId: true } },
-          messages: {
-            orderBy: { createdAt: 'desc' },
-            take: 1,
-            select: { body: true, role: true },
-          },
-        },
-      },
-    },
-  })
+  const [company, waiting, recent, week] = await Promise.all([
+    prisma.company.findUnique({
+      where: { id },
+      include: { _count: { select: { knowledge: true, contacts: true } } },
+    }),
+    prisma.conversation.findMany({
+      where: { companyId: id, status: 'needs_human' },
+      orderBy: { lastMessageAt: 'asc' },
+      include: CHAT_INCLUDE,
+    }),
+    prisma.conversation.findMany({
+      where: { companyId: id, status: { not: 'needs_human' } },
+      orderBy: { lastMessageAt: 'desc' },
+      take: 6,
+      include: CHAT_INCLUDE,
+    }),
+    prisma.message.groupBy({
+      by: ['role'],
+      where: { conversation: { companyId: id }, createdAt: { gte: daysAgo(7) } },
+      _count: true,
+    }),
+  ])
   if (!company) notFound()
 
-  const messageCount = await prisma.message.count({
-    where: { conversation: { companyId: id } },
-  })
-
-  const channelReady = Boolean(
-    company.waPhoneNumberId && company.waAccessToken,
-  )
-
-  const checklist = [
+  const sent = (role: string) => week.find((w) => w.role === role)?._count ?? 0
+  const setup = [
     {
       done: company._count.knowledge > 0,
-      label: 'Add knowledge the bot answers from',
-      href: `/companies/${id}/knowledge`,
-      cta: 'Add knowledge',
+      label: `Teach ${company.agentName} your first answer`,
+      href: `${base}/knowledge`,
     },
     {
-      done: channelReady,
-      label: 'Link this company’s WhatsApp number',
-      href: `/companies/${id}/settings`,
-      cta: 'Open settings',
+      done: Boolean(company.waPhoneNumberId && company.waAccessToken),
+      label: 'Connect a WhatsApp number',
+      // Only admins can connect numbers.
+      href: isAdmin(user) ? `${base}/settings` : null,
     },
     {
       done: company._count.contacts > 0,
-      label: 'Feed in a customer WhatsApp number',
-      href: `/companies/${id}/contacts`,
-      cta: 'Add contact',
+      label: 'Add a customer to try a chat',
+      href: `${base}/contacts`,
     },
-  ]
+  ].filter((step) => !step.done)
 
   return (
-    <div>
-      <div className="flex flex-wrap items-start justify-between gap-4 mb-7">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">{company.name}</h1>
-          <p className="text-sm text-muted mt-1 max-w-2xl">
-            {company.description || 'No description yet.'}
-          </p>
-        </div>
-        <Link href={`/companies/${id}/inbox`} className="btn btn-primary">
-          Open inbox
-        </Link>
-      </div>
+    <div className="page">
+      <PageHeader
+        title={
+          waiting.length === 0
+            ? 'Nobody is waiting'
+            : waiting.length === 1
+              ? '1 customer is waiting for you'
+              : `${waiting.length} customers are waiting for you`
+        }
+        hint={
+          waiting.length === 0
+            ? `${company.agentName} will pass a chat here when it needs a person.`
+            : `${company.agentName} ${waiting.length === 1 ? "couldn't finish this one." : "couldn't finish these. Longest wait first."}`
+        }
+      />
 
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-8">
-        <Stat label="Knowledge" value={company._count.knowledge} />
-        <Stat label="Contacts" value={company._count.contacts} />
-        <Stat label="Conversations" value={company._count.conversations} />
-        <Stat label="Messages" value={messageCount} />
-      </div>
+      <div className="grid xl:grid-cols-[minmax(0,1fr)_22rem] gap-x-8 gap-y-10 items-start">
+        <div className="min-w-0">
+          {waiting.length > 0 ? (
+            <ul className="card divide-y divide-[#ecd9ab] bg-warn-soft border-[#ecd9ab] mb-10">
+              {waiting.map((chat) => (
+                <ChatRow key={chat.id} chat={chat} base={base} detail={chat.handoffReason} />
+              ))}
+            </ul>
+          ) : null}
 
-      <section className="mb-8">
-        <SectionHeading
-          title="Setup"
-          hint="Three things stand between a new company and a working bot."
-        />
-        <div className="card divide-y divide-[var(--border)]">
-          {checklist.map((step) => (
-            <div
-              key={step.label}
-              className="flex items-center gap-3 px-4 py-3.5 text-sm"
-            >
-              <span
-                aria-hidden
-                className={`size-5 shrink-0 rounded-full grid place-items-center text-[11px] font-bold ${
-                  step.done
-                    ? 'bg-accent text-[#04150c]'
-                    : 'border border-line text-muted'
-                }`}
-              >
-                {step.done ? '✓' : ''}
-              </span>
-              <span className={step.done ? 'text-muted line-through' : ''}>
-                {step.label}
-              </span>
-              <span className="flex-1" />
-              {step.done ? null : (
-                <Link href={step.href} className="btn btn-ghost">
-                  {step.cta}
-                </Link>
-              )}
-            </div>
-          ))}
-        </div>
-      </section>
-
-      <section className="mb-8">
-        <SectionHeading title="Agent" />
-        <dl className="card p-5 grid sm:grid-cols-2 gap-x-8 gap-y-4 text-sm">
-          <div>
-            <dt className="text-muted text-xs uppercase tracking-wide font-semibold">
-              Introduces itself as
-            </dt>
-            <dd className="mt-1">{company.agentName}</dd>
-          </div>
-          <div>
-            <dt className="text-muted text-xs uppercase tracking-wide font-semibold">
-              Languages
-            </dt>
-            <dd className="mt-1">{company.languages}</dd>
-          </div>
-          <div>
-            <dt className="text-muted text-xs uppercase tracking-wide font-semibold">
-              Tone
-            </dt>
-            <dd className="mt-1">{company.tone}</dd>
-          </div>
-          <div>
-            <dt className="text-muted text-xs uppercase tracking-wide font-semibold">
-              WhatsApp channel
-            </dt>
-            <dd className="mt-1">
-              {channelReady ? (
-                <Badge tone="accent">Connected</Badge>
-              ) : (
-                <Badge tone="warn">Using .env fallback</Badge>
-              )}
-            </dd>
-          </div>
-        </dl>
-      </section>
-
-      <section>
-        <SectionHeading
-          title="Recent conversations"
-          action={
-            company.conversations.length > 0 ? (
-              <Link href={`/companies/${id}/inbox`} className="btn btn-ghost">
-                View all
+          <section>
+            <div className="flex items-baseline justify-between mb-3">
+              <h2 className="text-xl font-semibold">Recent chats</h2>
+              <Link href={`${base}/inbox`} className="link">
+                Open inbox
               </Link>
-            ) : undefined
-          }
-        />
-        {company.conversations.length === 0 ? (
-          <p className="card p-5 text-sm text-muted">
-            Nothing yet. Add a contact and the conversation will appear here the
-            moment they reply.
-          </p>
-        ) : (
-          <ul className="card divide-y divide-[var(--border)]">
-            {company.conversations.map((conversation) => (
-              <li key={conversation.id}>
-                <Link
-                  href={`/companies/${id}/inbox?c=${conversation.id}`}
-                  className="flex items-center gap-4 px-4 py-3 hover:bg-panel-2 transition-colors"
-                >
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium truncate">
-                      {conversation.contact.name ||
-                        prettyNumber(conversation.contact.waId)}
-                    </p>
-                    <p className="text-xs text-muted truncate mt-0.5">
-                      {conversation.messages[0]?.body || 'No messages yet'}
-                    </p>
-                  </div>
-                  <StatusBadge status={conversation.status} />
-                  <span className="text-xs text-muted w-20 text-right shrink-0">
-                    {relativeTime(conversation.lastMessageAt)}
-                  </span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+            </div>
+            {recent.length === 0 ? (
+              <p className="card px-4 py-5 text-muted">
+                Chats appear here as soon as a customer writes in.
+              </p>
+            ) : (
+              <ul className="card divide-y divide-line">
+                {recent.map((chat) => (
+                  <ChatRow key={chat.id} chat={chat} base={base} />
+                ))}
+              </ul>
+            )}
+          </section>
+        </div>
+
+        <aside className="space-y-6">
+          {setup.length > 0 ? (
+            <section className="card p-5">
+              <h2 className="text-xl font-semibold mb-2">Finish setting up</h2>
+              <ul className="divide-y divide-line">
+                {setup.map((step) => (
+                  <li key={step.label} className="py-3 last:pb-0">
+                    <p>{step.label}</p>
+                    {step.href ? (
+                      <Link href={step.href} className="link">
+                        Set up
+                      </Link>
+                    ) : (
+                      <p className="text-muted">Relay does this for you</p>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
+
+          <section className="card p-5">
+            <h2 className="text-xl font-semibold mb-2">Last 7 days</h2>
+            <dl className="divide-y divide-line">
+              <Figure
+                label="From customers"
+                value={sent('user')}
+                mark="bg-white border border-[#b9c2d0]"
+              />
+              <Figure
+                label={`Sent by ${company.agentName}`}
+                value={sent('assistant')}
+                mark="bg-agent"
+              />
+              <Figure
+                label="Sent by your team"
+                value={sent('human_agent')}
+                mark="bg-marigold"
+              />
+            </dl>
+          </section>
+
+          <section className="card p-5">
+            <h2 className="text-xl font-semibold mb-2">Your agent, {company.agentName}</h2>
+            <p className="text-muted">
+              {company.isActive ? 'Answering customers' : 'Switched off'} in{' '}
+              {company.languages}, using {company._count.knowledge}{' '}
+              {company._count.knowledge === 1 ? 'answer' : 'answers'}.
+            </p>
+            <div className="flex gap-5 mt-3">
+              <Link href={`${base}/knowledge`} className="link">
+                Edit answers
+              </Link>
+              <Link href={`${base}/settings`} className="link">
+                Change settings
+              </Link>
+            </div>
+          </section>
+        </aside>
+      </div>
     </div>
+  )
+}
+
+function Figure({ label, value, mark }: { label: string; value: number; mark: string }) {
+  return (
+    <div className="flex items-center justify-between py-2.5 last:pb-0">
+      <dt className="flex items-center gap-2.5">
+        <span aria-hidden className={`size-3 rounded-sm ${mark}`} />
+        {label}
+      </dt>
+      <dd className="text-2xl font-semibold leading-none">{value}</dd>
+    </div>
+  )
+}
+
+function ChatRow({
+  chat,
+  base,
+  detail,
+}: {
+  chat: {
+    id: string
+    status: string
+    botPaused: boolean
+    lastMessageAt: Date
+    contact: { name: string | null; waId: string }
+    messages: { body: string }[]
+  }
+  base: string
+  detail?: string | null
+}) {
+  return (
+    <li>
+      <Link
+        href={`${base}/inbox?c=${chat.id}`}
+        className={`flex items-center gap-3 px-4 py-3 ${
+          detail === undefined ? 'hover:bg-panel-2' : 'hover:bg-[#fae7bd]'
+        }`}
+      >
+        <Avatar name={chat.contact.name} waId={chat.contact.waId} />
+        <span className="min-w-0 flex-1">
+          <span className="block font-medium truncate">
+            {chat.contact.name || prettyNumber(chat.contact.waId)}
+          </span>
+          <span className="block text-muted truncate">
+            {detail || chat.messages[0]?.body || 'No messages yet'}
+          </span>
+          {detail === undefined ? (
+            <ChatStatus status={chat.status} botPaused={chat.botPaused} />
+          ) : null}
+        </span>
+        <span className="text-sm text-muted shrink-0">
+          {relativeTime(chat.lastMessageAt)}
+        </span>
+      </Link>
+    </li>
   )
 }

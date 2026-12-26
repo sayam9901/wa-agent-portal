@@ -1,4 +1,5 @@
 import type { NextRequest } from 'next/server'
+import { denyUnlessCompany } from '@/lib/auth'
 import { subscribe } from '@/lib/events'
 
 /**
@@ -11,6 +12,8 @@ export async function GET(
   ctx: RouteContext<'/api/companies/[id]/stream'>,
 ) {
   const { id: companyId } = await ctx.params
+  const denied = await denyUnlessCompany(companyId)
+  if (denied) return denied
   const encoder = new TextEncoder()
 
   const stream = new ReadableStream({

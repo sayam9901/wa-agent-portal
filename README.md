@@ -21,7 +21,7 @@ Meta WhatsApp Cloud API ──webhook──▶ /api/whatsapp/webhook
                        rank knowledge base against the question
                                             │
                                             ▼
-                    Google AI Studio (OpenAI-compatible endpoint)
+                    Ollama (local) or Google AI Studio
                                             │
                      ┌──────────────────────┴───────────────────┐
                      ▼                                          ▼
@@ -41,8 +41,8 @@ for a person — it says so, stops guessing, and flags the thread for a human.
 | Framework | Next.js 16 (App Router, Turbopack) + TypeScript             |
 | UI        | Tailwind CSS v4                                             |
 | Database  | Prisma 7 + SQLite (better-sqlite3 driver adapter)            |
-| AI        | Google AI Studio (`gemma-4-31b-it` by default), plain fetch  |
-| Messaging | Meta WhatsApp Cloud API (Graph v21)                          |
+| AI        | Ollama on this machine by default, or Google AI Studio |
+| Messaging | Meta WhatsApp Cloud API (Graph v27)                          |
 | Live UI   | Server-Sent Events                                          |
 
 One process serves the portal, the API and the webhook — nothing else to deploy.
@@ -51,16 +51,20 @@ One process serves the portal, the API and the webhook — nothing else to deplo
 
 ```bash
 npm install
-cp .env.example .env     # then fill in AISTUDIO_API_KEY
+ollama pull qwen3.5:9b   # the local AI model
+cp .env.example .env
 npx prisma migrate dev   # creates dev.db
-npm run seed             # optional: one demo company + 6 knowledge entries
+npm run seed             # 3 demo companies + logins, written to CREDENTIALS.md
 npm run dev
 ```
 
-Open <http://localhost:3000>.
+Open <http://localhost:3000> and log in. [TESTING.md](TESTING.md) walks through
+testing everything, including a real WhatsApp number.
+
+Admins see every company at `/admin`. A client login sees only its own company.
 
 You can use the whole portal — and test the agent — with **no WhatsApp
-credentials at all**: open a conversation in the inbox and use **Run turn** to
+credentials at all**: open a conversation in the inbox and use **Test** to
 send a message as if the customer had written it.
 
 ### Scripts
@@ -70,7 +74,7 @@ send a message as if the customer had written it.
 | `npm run dev`       | Dev server                            |
 | `npm run build`     | Production build                      |
 | `npm run typecheck` | `tsc --noEmit`                        |
-| `npm run seed`      | Seed a demo company (safe to re-run)  |
+| `npm run seed`      | Seed demo data, reset demo passwords  |
 | `npm run db:studio` | Browse the database in Prisma Studio  |
 
 ## Connecting a real WhatsApp number
@@ -113,10 +117,10 @@ for a number that has never messaged you.
 
 | Page               | What it's for                                                   |
 | ------------------ | --------------------------------------------------------------- |
-| **Companies**      | Every tenant, with knowledge/contact/chat counts                |
+| **Companies** (admin) | Every tenant, with knowledge/contact/chat counts                |
 | **Overview**       | Setup checklist and recent activity for one company             |
-| **Knowledge base** | Anything the bot may tell customers — hours, pricing, policies… |
-| **Contacts**       | Feed in customer WhatsApp numbers; optionally open the chat     |
+| **Answers**        | Anything the bot may tell customers — hours, pricing, policies… |
+| **Customers**      | Feed in customer WhatsApp numbers; optionally open the chat     |
 | **Inbox**          | Live transcripts, human takeover, and the agent tester          |
 | **Settings**       | Profile, persona, WhatsApp channel, webhook URL, delete         |
 
@@ -140,20 +144,11 @@ never talk over each other. Press **Hand back to bot** when you're done.
 
 ## AI configuration
 
-The agent talks to AI Studio's OpenAI-compatible endpoint
-(`/v1beta/openai/chat/completions`) with a plain `fetch` — same approach and
-credentials as the AgentFoss project, no SDK.
+`AI_PROVIDER=ollama` (the default) runs the model on this machine through Ollama,
+with no per-message AI cost. `OLLAMA_MODEL` picks the model.
 
-```env
-AI_PROVIDER=aistudio
-AISTUDIO_API_KEY=...
-AISTUDIO_MODEL=gemma-4-31b-it
-```
-
-**On model choice:** `gemma-4-31b-it` gives good grounded answers but takes
-~9–15s per reply, which is a long silence on WhatsApp. Switching
-`AISTUDIO_MODEL` to `gemini-2.0-flash` or `gemini-2.5-flash` drops that to a
-second or two with no code change — worth doing before real customers see it.
+`AI_PROVIDER=aistudio` uses Google AI Studio instead, with `AISTUDIO_API_KEY` and
+`AISTUDIO_MODEL`.
 
 The agent is asked for a JSON object (`reply`, `needs_human`,
 `handoff_reason`). Because `response_format` support varies by model on AI
@@ -168,7 +163,7 @@ Things deliberately kept simple, and what to change:
 
 | Area            | Now                                       | For production                                                                              |
 | --------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------- |
-| Auth            | **None** — the portal is wide open        | Add authentication before exposing it. Nothing here checks who you are.                      |
+| Auth            | Email + password, database sessions        | Encrypt stored WhatsApp tokens; add password reset by email and two-factor login.            |
 | Database        | SQLite file                               | Postgres: change `provider` in `prisma/schema.prisma`, swap the adapter in `src/lib/db.ts`   |
 | Live updates    | In-process pub/sub (`src/lib/events.ts`)  | Redis pub/sub or Postgres `LISTEN/NOTIFY` — the call sites don't change                      |
 | Retrieval       | Lexical scoring in `src/lib/retrieval.ts` | pgvector + embeddings once a tenant passes a few thousand entries                            |
@@ -188,7 +183,7 @@ src/
     companies/[id]/         overview · knowledge · contacts · inbox · settings
   components/               Shell, CompanyForm, KnowledgeManager, ContactManager, Inbox
   lib/
-    ai.ts                   AI Studio client + tolerant JSON extraction
+    ai.ts                   Ollama / AI Studio client + JSON extraction
     agent.ts                prompt construction + one grounded agent turn
     retrieval.ts            knowledge ranking
     whatsapp.ts             Cloud API send/read + webhook types + HMAC verify

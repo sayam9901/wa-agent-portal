@@ -22,6 +22,16 @@ type ModelReply = {
   handoff_reason?: string
 }
 
+const REPLY_SCHEMA = {
+  type: 'object',
+  properties: {
+    reply: { type: 'string' },
+    needs_human: { type: 'boolean' },
+    handoff_reason: { type: 'string' },
+  },
+  required: ['reply', 'needs_human', 'handoff_reason'],
+}
+
 function buildSystemPrompt(
   company: Company,
   contact: Contact,
@@ -78,7 +88,7 @@ The "reply" value is sent to the customer word for word.`
 }
 
 /**
- * Run one agent turn against Google AI Studio. `history` must be oldest-first
+ * Run one agent turn against the configured model. `history` must be oldest-first
  * and already include the customer's newest message as the last entry.
  */
 export async function runAgentTurn(args: {
@@ -111,7 +121,11 @@ export async function runAgentTurn(args: {
   }
 
   const startedAt = Date.now()
-  const result = await chatCompletion(messages, { temperature: 0.2, maxTokens: 1024 })
+  const result = await chatCompletion(messages, {
+    temperature: 0.2,
+    maxTokens: 1024,
+    schema: REPLY_SCHEMA,
+  })
   const latencyMs = Date.now() - startedAt
 
   const fallback = (reason: string): AgentTurn => ({

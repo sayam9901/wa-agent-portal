@@ -1,4 +1,5 @@
 import type { NextRequest } from 'next/server'
+import { denyUnlessConversation } from '@/lib/auth'
 import { deliverMessage } from '@/lib/conversation'
 import { jsonError, outboundMessageSchema } from '@/lib/validation'
 
@@ -9,6 +10,8 @@ export async function POST(
 ) {
   try {
     const { id } = await ctx.params
+    const denied = await denyUnlessConversation(id)
+    if (denied) return denied
     const { body } = outboundMessageSchema.parse(await request.json())
     const message = await deliverMessage({
       conversationId: id,

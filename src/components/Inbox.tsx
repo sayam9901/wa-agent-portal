@@ -2,10 +2,18 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '@/lib/client-api'
-import { Badge, StatusBadge } from '@/components/ui'
+import { Icon } from '@/components/icons'
+import { Avatar, ChatStatus } from '@/components/ui'
 import { clockTime, prettyNumber, relativeTime } from '@/lib/format'
 
 type Stamp = string | Date
+
+const FILTERS = [
+  { id: 'all', label: 'All' },
+  { id: 'needs_human', label: 'Needs a person' },
+  { id: 'closed', label: 'Closed' },
+] as const
+type Filter = (typeof FILTERS)[number]['id']
 
 export type ConversationRow = {
   id: string
@@ -42,10 +50,13 @@ export function Inbox({
   companyId,
   initialConversations,
   initialDetail,
+  openChat,
 }: {
   companyId: string
   initialConversations: ConversationRow[]
   initialDetail: ConversationDetail | null
+  /** On phones, start in the chat instead of the list. */
+  openChat: boolean
 }) {
   const [conversations, setConversations] =
     useState<ConversationRow[]>(initialConversations)
@@ -58,7 +69,11 @@ export function Inbox({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [live, setLive] = useState(false)
-  const bottomRef = useRef<HTMLDivElement>(null)
+  const [chatOpen, setChatOpen] = useState(openChat)
+  const [filter, setFilter] = useState<Filter>('all')
+  const [mode, setMode] = useState<'reply' | 'test'>('reply')
+  const [thinking, setThinking] = useState(false)
+  const transcriptRef = useRef<HTMLDivElement>(null)
 
   const loadConversations = useCallback(async () => {
     try {
@@ -83,6 +98,7 @@ export function Inbox({
   }, [])
 
   function select(conversationId: string) {
+    setChatOpen(true)
     if (conversationId === selectedId) return
     setSelectedId(conversationId)
     setError(null)
@@ -107,8 +123,9 @@ export function Inbox({
   }, [companyId, loadConversations, loadDetail])
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ block: 'end' })
-  }, [detail?.messages.length])
+    const el = transcriptRef.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [detail?.id, detail?.messages.length, thinking])
 
   async function refresh() {
     await Promise.all([
@@ -140,6 +157,7 @@ export function Inbox({
     event.preventDefault()
     if (!selectedId || !simulated.trim()) return
     setBusy(true)
+    setThinking(true)
     setError(null)
     try {
       await api(`/api/conversations/${selectedId}/simulate`, {
@@ -152,6 +170,7 @@ export function Inbox({
       setError(err instanceof Error ? err.message : 'Agent turn failed')
     } finally {
       setBusy(false)
+      setThinking(false)
     }
   }
 
@@ -167,143 +186,171 @@ export function Inbox({
     await refresh()
   }
 
+  const visible =
+    filter === 'all'
+      ? conversations
+      : conversations.filter((c) => c.status === filter)
+  const waiting = conversations.filter((c) => c.status === 'needs_human').length
+
   return (
-    <div className="grid lg:grid-cols-[320px_minmax(0,1fr)] gap-4 items-start">
-      {/* Conversation list ---------------------------------------------- */}
-      <div className="card overflow-hidden">
-        <div className="px-4 py-3 border-b border-line flex items-center gap-2">
-          <span className="text-sm font-semibold">Conversations</span>
-          <span className="flex-1" />
-          <span
-            className="flex items-center gap-1.5 text-xs text-muted"
-            title={live ? 'Live updates connected' : 'Reconnecting…'}
-          >
-            <span
-              aria-hidden
-              className={`size-1.5 rounded-full ${
-                live ? 'bg-accent' : 'bg-[var(--muted)]'
-              }`}
-            />
-            {live ? 'live' : 'offline'}
-          </span>
+    <div className="h-full bg-panel lg:grid lg:grid-cols-[22rem_minmax(0,1fr)]">
+      <section
+        aria-label="Chats"
+        className={`h-full min-h-0 flex-col border-r border-line lg:flex ${
+          chatOpen ? 'hidden' : 'flex'
+        }`}
+      >
+        <div className="px-4 pt-4">
+          <div className="flex items-baseline justify-between">
+            <h1 className="text-xl font-semibold">Inbox</h1>
+            {live ? null : <span className="text-sm text-muted">Reconnecting…</span>}
+          </div>
+          <div className="flex gap-4 mt-2 border-b border-line -mx-4 px-4">
+            {FILTERS.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                aria-pressed={filter === item.id}
+                onClick={() => setFilter(item.id)}
+                className={`py-2 -mb-px border-b-2 cursor-pointer whitespace-nowrap ${
+                  filter === item.id
+                    ? 'border-accent font-medium'
+                    : 'border-transparent text-muted hover:text-ink'
+                }`}
+              >
+                {item.label}
+                {item.id === 'needs_human' && waiting > 0 ? ` (${waiting})` : ''}
+              </button>
+            ))}
+          </div>
         </div>
 
-        {conversations.length === 0 ? (
-          <p className="p-4 text-sm text-muted">
-            No conversations yet. Add a contact, or wait for someone to message the
-            company&apos;s number.
+        {visible.length === 0 ? (
+          <p className="p-4 text-muted">
+            {conversations.length === 0
+              ? 'No chats yet. They appear here when a customer writes in.'
+              : 'No chats here.'}
           </p>
         ) : (
-          <ul className="divide-y divide-[var(--border)] max-h-[70vh] overflow-y-auto">
-            {conversations.map((conversation) => {
+          <ul className="flex-1 min-h-0 overflow-y-auto divide-y divide-line">
+            {visible.map((conversation) => {
               const active = conversation.id === selectedId
               const last = conversation.messages[0]
               return (
                 <li key={conversation.id}>
                   <button
                     type="button"
+                    aria-current={active ? 'true' : undefined}
                     onClick={() => select(conversation.id)}
-                    className={`w-full text-left px-4 py-3 transition-colors ${
-                      active ? 'bg-accent-soft' : 'hover:bg-panel-2'
+                    className={`w-full text-left flex gap-3 px-4 py-3 cursor-pointer -outline-offset-2 ${
+                      active ? 'lg:bg-accent-soft' : 'hover:bg-panel-2'
                     }`}
                   >
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`text-sm font-medium truncate ${
-                          active ? 'text-accent-text' : ''
-                        }`}
-                      >
-                        {conversation.contact.name ||
-                          prettyNumber(conversation.contact.waId)}
+                    <Avatar
+                      name={conversation.contact.name}
+                      waId={conversation.contact.waId}
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-baseline gap-2">
+                        <span className="font-medium truncate flex-1">
+                          {conversation.contact.name ||
+                            prettyNumber(conversation.contact.waId)}
+                        </span>
+                        <span className="text-sm text-muted shrink-0">
+                          {relativeTime(conversation.lastMessageAt)}
+                        </span>
                       </span>
-                      <span className="flex-1" />
-                      <span className="text-xs text-muted shrink-0">
-                        {relativeTime(conversation.lastMessageAt)}
+                      <span className="block text-muted truncate">
+                        {last ? last.body : 'No messages yet'}
                       </span>
-                    </div>
-                    <p className="text-xs text-muted truncate mt-1">
-                      {last
-                        ? `${last.role === 'user' ? '' : '↩ '}${last.body}`
-                        : 'No messages yet'}
-                    </p>
-                    <div className="flex items-center gap-1.5 mt-2">
-                      <StatusBadge status={conversation.status} />
-                      {conversation.botPaused ? (
-                        <Badge tone="warn">bot off</Badge>
-                      ) : null}
-                    </div>
+                      <ChatStatus
+                        status={conversation.status}
+                        botPaused={conversation.botPaused}
+                      />
+                    </span>
                   </button>
                 </li>
               )
             })}
           </ul>
         )}
-      </div>
+      </section>
 
-      {/* Chat pane ------------------------------------------------------ */}
       {!detail ? (
-        <div className="card p-8 text-sm text-muted">
-          Select a conversation to see the transcript.
-        </div>
+        <p className="hidden lg:grid place-items-center bg-bg text-muted">
+          Choose a chat to read it.
+        </p>
       ) : (
-        <div className="card flex flex-col overflow-hidden">
-          <header className="px-4 py-3 border-b border-line flex items-center gap-3 flex-wrap">
-            <div className="min-w-0">
-              <p className="font-semibold truncate">
+        <section
+          aria-label="Chat"
+          className={`h-full min-h-0 flex-col lg:flex ${chatOpen ? 'flex' : 'hidden'}`}
+        >
+          <header className="px-4 lg:px-6 py-3 border-b border-line flex items-center gap-x-3 gap-y-2 flex-wrap">
+            <button
+              type="button"
+              aria-label="Back to chats"
+              onClick={() => setChatOpen(false)}
+              className="lg:hidden p-2 -ml-2 cursor-pointer"
+            >
+              <Icon name="back" />
+            </button>
+            <div className="min-w-0 flex-1">
+              <h2 className="font-semibold truncate">
                 {detail.contact.name || prettyNumber(detail.contact.waId)}
-              </p>
-              <p className="text-xs text-muted font-mono">
+              </h2>
+              <p className="text-sm text-muted truncate">
                 {prettyNumber(detail.contact.waId)}
-                {detail.contact.email ? ` · ${detail.contact.email}` : ''}
+                {detail.contact.email ? `, ${detail.contact.email}` : ''}
               </p>
             </div>
-            <span className="flex-1" />
-            <StatusBadge status={detail.status} />
-            {detail.botPaused ? (
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => patchConversation({ botPaused: false, status: 'open' })}
-              >
-                Hand back to bot
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="btn btn-ghost"
-                onClick={() => patchConversation({ botPaused: true })}
-              >
-                Pause bot
-              </button>
-            )}
-            {detail.status === 'closed' ? (
-              <button
-                type="button"
-                className="btn btn-ghost"
-                onClick={() => patchConversation({ status: 'open' })}
-              >
-                Reopen
-              </button>
-            ) : (
+            <div className="flex gap-2 max-sm:w-full max-sm:*:flex-1">
+              {detail.botPaused ? (
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={() => patchConversation({ botPaused: false, status: 'open' })}
+                >
+                  Hand back to {detail.company.agentName}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={() => patchConversation({ botPaused: true })}
+                >
+                  Take over
+                </button>
+              )}
               <button
                 type="button"
                 className="btn btn-ghost"
-                onClick={() => patchConversation({ status: 'closed' })}
+                onClick={() =>
+                  patchConversation({
+                    status: detail.status === 'closed' ? 'open' : 'closed',
+                  })
+                }
               >
-                Close
+                {detail.status === 'closed' ? 'Reopen chat' : 'Close chat'}
               </button>
-            )}
+            </div>
           </header>
 
           {detail.handoffReason ? (
-            <div className="px-4 py-2.5 bg-warn-soft text-warn text-sm border-b border-line">
-              <strong className="font-semibold">Handoff:</strong> {detail.handoffReason}
-            </div>
+            <p className="px-4 lg:px-6 py-2.5 bg-warn-soft text-warn">
+              <strong className="font-semibold">Needs a person:</strong>{' '}
+              {detail.handoffReason}
+            </p>
           ) : null}
 
-          <div className="flex-1 overflow-y-auto px-4 py-5 space-y-3 min-h-[45vh] max-h-[55vh]">
+          <div
+            ref={transcriptRef}
+            className="flex-1 min-h-0 overflow-y-auto bg-bg px-4 lg:px-6 py-5 space-y-3"
+          >
             {detail.messages.length === 0 ? (
-              <p className="text-sm text-muted">No messages yet.</p>
+              <p className="text-muted">
+                No messages yet. Try a question under &ldquo;Test{' '}
+                {detail.company.agentName}&rdquo; below.
+              </p>
             ) : (
               detail.messages.map((message) => (
                 <MessageBubble
@@ -313,66 +360,105 @@ export function Inbox({
                 />
               ))
             )}
-            <div ref={bottomRef} />
+            {thinking ? (
+              <p role="status" className="text-right text-muted">
+                {detail.company.agentName} is writing…
+              </p>
+            ) : null}
           </div>
 
-          <div className="border-t border-line p-4 space-y-3">
-            <form onSubmit={sendReply} className="flex items-end gap-2">
-              <div className="flex-1">
-                <label className="label" htmlFor="reply">
-                  Reply as a human (pauses the bot)
-                </label>
-                <textarea
-                  id="reply"
-                  className="field min-h-[2.75rem] h-11"
-                  value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
-                  placeholder="Type a message…"
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey) {
-                      e.preventDefault()
-                      void sendReply(e)
-                    }
-                  }}
-                />
-              </div>
-              <button
-                type="submit"
-                className="btn btn-primary h-11"
-                disabled={busy || !draft.trim()}
-              >
-                Send
-              </button>
-            </form>
+          <div className="border-t border-line px-4 lg:px-6 pt-1 pb-4">
+            <div className="flex gap-4 mb-3">
+              {(['reply', 'test'] as const).map((id) => (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={mode === id}
+                  onClick={() => setMode(id)}
+                  className={`py-2 border-b-2 cursor-pointer ${
+                    mode === id
+                      ? 'border-accent font-medium'
+                      : 'border-transparent text-muted hover:text-ink'
+                  }`}
+                >
+                  {id === 'reply' ? 'Reply' : `Test ${detail.company.agentName}`}
+                </button>
+              ))}
+            </div>
 
-            <form onSubmit={simulate} className="flex items-end gap-2">
-              <div className="flex-1">
-                <label className="label" htmlFor="simulate">
-                  Test the agent — send as if the customer wrote it
-                </label>
-                <input
-                  id="simulate"
-                  className="field"
-                  value={simulated}
-                  onChange={(e) => setSimulated(e.target.value)}
-                  placeholder="What are your opening hours?"
-                />
-              </div>
-              <button
-                type="submit"
-                className="btn btn-ghost h-11"
-                disabled={busy || !simulated.trim()}
-              >
-                {busy ? 'Thinking…' : 'Run turn'}
-              </button>
-            </form>
+            {mode === 'reply' ? (
+              <form onSubmit={sendReply}>
+                <div className="flex items-end gap-2">
+                  <textarea
+                    aria-label="Your reply"
+                    className="field !min-h-11 h-11"
+                    value={draft}
+                    onChange={(e) => setDraft(e.target.value)}
+                    placeholder="Write to the customer"
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                        e.preventDefault()
+                        void sendReply(e)
+                      }
+                    }}
+                  />
+                  <button
+                    type="submit"
+                    className="btn btn-primary min-h-11"
+                    disabled={busy || !draft.trim()}
+                  >
+                    Send
+                  </button>
+                </div>
+                <p className="hint">
+                  {detail.botPaused
+                    ? `${detail.company.agentName} stays quiet until you hand the chat back.`
+                    : `${detail.company.agentName} stops answering this chat once you reply.`}
+                </p>
+              </form>
+            ) : (
+              <form onSubmit={simulate}>
+                <div className="flex items-end gap-2">
+                  <input
+                    aria-label="Test question"
+                    className="field h-11"
+                    value={simulated}
+                    onChange={(e) => setSimulated(e.target.value)}
+                    placeholder="Ask something a customer would ask"
+                  />
+                  <button
+                    type="submit"
+                    className="btn btn-primary min-h-11"
+                    disabled={busy || !simulated.trim()}
+                  >
+                    Ask
+                  </button>
+                </div>
+                <p className="hint">
+                  {detail.botPaused
+                    ? `Hand the chat back first, or ${detail.company.agentName} won't answer.`
+                    : 'Adds the question to this chat. If WhatsApp is connected, the answer is sent to this number.'}
+                </p>
+              </form>
+            )}
 
-            {error ? <p className="text-sm text-danger">{error}</p> : null}
+            {error ? (
+              <p role="alert" className="text-danger mt-2">
+                {error}
+              </p>
+            ) : null}
           </div>
-        </div>
+        </section>
       )}
     </div>
   )
+}
+
+const DELIVERY: Record<string, string> = {
+  queued: 'Sending',
+  delivered: 'Delivered',
+  read: 'Read',
+  failed: 'Not sent',
 }
 
 function MessageBubble({
@@ -384,46 +470,39 @@ function MessageBubble({
 }) {
   if (message.role === 'system') {
     return (
-      <p className="text-xs text-center text-muted py-1">
-        {message.body} · {clockTime(message.createdAt)}
+      <p className="text-sm text-center text-muted py-1">
+        {message.body}, {clockTime(message.createdAt)}
       </p>
     )
   }
 
   const inbound = message.role === 'user'
-  const author =
-    message.role === 'user'
-      ? 'Customer'
-      : message.role === 'human_agent'
-        ? 'You'
-        : agentName
+  const team = message.role === 'human_agent'
+  const delivery = inbound ? undefined : DELIVERY[message.status]
 
   return (
-    <div className={`flex ${inbound ? 'justify-start' : 'justify-end'}`}>
+    <div className={`flex flex-col ${inbound ? 'items-start' : 'items-end'}`}>
       <div
-        className={`max-w-[75%] rounded-2xl px-3.5 py-2.5 text-sm ${
+        className={`max-w-[min(85%,36rem)] rounded-lg px-3.5 py-2 ${
           inbound
-            ? 'bg-panel-2 rounded-bl-md'
-            : message.role === 'human_agent'
-              ? 'bg-panel-2 border border-line rounded-br-md'
-              : 'bg-accent-soft text-accent-text rounded-br-md'
+            ? 'bg-panel border border-line'
+            : team
+              ? 'bg-[#fbdf9d]'
+              : 'bg-[#d5e0f8]'
         }`}
       >
-        <p className="text-[11px] font-semibold opacity-70 mb-0.5">{author}</p>
         <p className="whitespace-pre-wrap break-words">{message.body}</p>
-        <p className="text-[11px] opacity-60 mt-1 flex items-center gap-1.5">
-          {clockTime(message.createdAt)}
-          {message.latencyMs ? (
-            <span>· {(message.latencyMs / 1000).toFixed(1)}s</span>
-          ) : null}
-          {!inbound && message.status !== 'sent' ? (
-            <span>· {message.status}</span>
-          ) : null}
-        </p>
-        {message.error ? (
-          <p className="text-[11px] text-danger mt-1">{message.error}</p>
-        ) : null}
       </div>
+      <p className="text-sm text-muted mt-0.5 px-1">
+        {inbound ? 'Customer' : team ? 'Your team' : agentName},{' '}
+        {clockTime(message.createdAt)}
+        {delivery && message.status !== 'failed' ? `, ${delivery.toLowerCase()}` : ''}
+      </p>
+      {message.error ? (
+        <p className="text-sm text-danger px-1 max-w-[min(85%,36rem)]">
+          Not sent: {message.error}
+        </p>
+      ) : null}
     </div>
   )
 }

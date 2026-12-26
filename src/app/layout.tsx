@@ -1,14 +1,17 @@
 import type { Metadata } from 'next'
-import { Geist, Geist_Mono } from 'next/font/google'
+import { Hind } from 'next/font/google'
 import './globals.css'
 
-const geistSans = Geist({ variable: '--font-geist-sans', subsets: ['latin'] })
-const geistMono = Geist_Mono({ variable: '--font-geist-mono', subsets: ['latin'] })
+// Covers Latin and Devanagari in one design: customers write in both.
+const hind = Hind({
+  variable: '--font-hind',
+  subsets: ['latin', 'devanagari'],
+  weight: ['400', '500', '600'],
+})
 
 export const metadata: Metadata = {
-  title: 'Relay — WhatsApp AI Agent Console',
-  description:
-    'Store what each company wants their bot to know, feed in customer WhatsApp numbers, and let the agent handle the conversation.',
+  title: 'Relay',
+  description: 'Answer customers on WhatsApp, with your team one step behind.',
 }
 
 export default function RootLayout({
@@ -17,7 +20,7 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+      className={`${hind.variable} h-full antialiased`}
     >
       <body className="min-h-full">{children}</body>
     </html>

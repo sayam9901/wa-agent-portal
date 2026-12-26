@@ -1,4 +1,5 @@
 import { notFound } from 'next/navigation'
+import { requireCompanyPage } from '@/lib/auth'
 import { prisma } from '@/lib/db'
 import { ContactManager } from '@/components/ContactManager'
 
@@ -8,6 +9,7 @@ export default async function ContactsPage(
   props: PageProps<'/companies/[id]/contacts'>,
 ) {
   const { id } = await props.params
+  await requireCompanyPage(id)
 
   const [company, contacts] = await Promise.all([
     prisma.company.findUnique({
@@ -28,14 +30,7 @@ export default async function ContactsPage(
   if (!company) notFound()
 
   return (
-    <div>
-      <div className="mb-6">
-        <h1 className="text-2xl font-semibold tracking-tight">Contacts</h1>
-        <p className="text-sm text-muted mt-1 max-w-2xl">
-          Feed in the WhatsApp numbers you want the bot to talk to. Anyone who
-          messages the company&apos;s number is also added here automatically.
-        </p>
-      </div>
+    <div className="page">
       <ContactManager
         companyId={id}
         contacts={contacts}

@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 
-const GRAPH_VERSION = process.env.WHATSAPP_GRAPH_VERSION ?? 'v21.0'
+const GRAPH_VERSION = process.env.WHATSAPP_GRAPH_VERSION || 'v27.0'
 
 /** Digits-only E.164, the form the Cloud API expects and reports. */
 export function normalizeWaId(input: string): string {

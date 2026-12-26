@@ -1,10 +1,15 @@
 import type { NextRequest } from 'next/server'
+import { denyUnlessAdmin } from '@/lib/auth'
 import { prisma } from '@/lib/db'
 import { companyCreateSchema, jsonError, slugify } from '@/lib/validation'
 
 export async function GET() {
+  const denied = await denyUnlessAdmin()
+  if (denied) return denied
+
   const companies = await prisma.company.findMany({
     orderBy: { createdAt: 'desc' },
+    omit: { waAccessToken: true },
     include: {
       _count: { select: { knowledge: true, contacts: true, conversations: true } },
     },
@@ -13,6 +18,8 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
+  const denied = await denyUnlessAdmin()
+  if (denied) return denied
   try {
     const input = companyCreateSchema.parse(await request.json())
 
@@ -22,7 +29,10 @@ export async function POST(request: NextRequest) {
       slug = `${slugify(input.name)}-${i}`
     }
 
-    const company = await prisma.company.create({ data: { ...input, slug } })
+    const company = await prisma.company.create({
+      data: { ...input, slug },
+      omit: { waAccessToken: true },
+    })
     return Response.json({ company }, { status: 201 })
   } catch (error) {
     return jsonError(error)
